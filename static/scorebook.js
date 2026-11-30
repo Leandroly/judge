@@ -18,6 +18,14 @@ if (scoreForm) {
       ? `Subtotal · ${selected}/${criteria.length} scored` : "Weighted total";
   }
   scoreForm.addEventListener("change", updateTotal);
+  document.querySelector(".lineup-list").addEventListener("click", (event) => {
+    const link = event.target.closest("a");
+    const hasEdits = [...scoreForm.querySelectorAll("input[type=radio]")]
+      .some(input => input.checked !== input.defaultChecked);
+    if (link && hasEdits && !window.confirm("Leave this team and discard your unsaved changes?")) {
+      event.preventDefault();
+    }
+  });
   window.addEventListener("pageshow", updateTotal);
   updateTotal();
 }

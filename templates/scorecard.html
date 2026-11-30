@@ -11,14 +11,12 @@
       </div>
       <ol class="lineup-list">
         {% for entry in teams %}
-        {% set accessible = entry.number in sheets or entry == upcoming %}
         <li>
-          {% if accessible %}<a href="{{ url_for('scorecard', number=entry.number) }}" {% if entry == team %}aria-current="page"{% endif %}>
-          {% else %}<span class="waiting">{% endif %}
+          <a href="{{ url_for('scorecard', number=entry.number) }}" {% if entry == team %}aria-current="page"{% endif %}>
             <span class="ordinal">{{ '%02d'|format(entry.order) }}</span>
             <span>{{ entry.name }}</span>
             {% if entry.number in sheets %}<span class="check" aria-label="Saved">✓</span>{% endif %}
-          {% if accessible %}</a>{% else %}</span>{% endif %}
+          </a>
         </li>
         {% endfor %}
       </ol>
@@ -30,6 +28,7 @@
     <p class="members">{{ team.members|join(' · ') }}</p>
     <form method="post" class="score-form" data-score-form>
       <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+      <input type="hidden" name="score_round" value="{{ score_round }}">
       <input type="hidden" name="revision" value="{{ saved.revision if saved else 0 }}">
       <div class="section-heading"><h2>Judging sheet</h2><span>{{ 'Editing a saved sheet' if saved else 'Select one score per row' }}</span></div>
       {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
@@ -54,7 +53,7 @@
         <div><span class="caption" data-total-title>Weighted total</span>
           <div class="total" aria-live="polite"><strong data-total>{{ weighted_score(values) if values|length >= rubric|length else '—' }}</strong><span> / {{ maximum }}</span></div>
         </div>
-        <button type="submit" class="button primary">{{ 'Save changes' if saved else ('Save final scorecard' if team.order == teams|length else 'Save and continue') }}</button>
+        <button type="submit" class="button primary">{{ 'Save changes' if saved else ('Save final scorecard' if sheets|length + 1 == teams|length else 'Save and continue') }}</button>
       </div>
     </form>
   </section>

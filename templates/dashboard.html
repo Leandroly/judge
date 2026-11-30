@@ -33,6 +33,15 @@
       {% if judges %}<ul>{% for judge in judges %}<li><a href="{{ url_for('judge_detail', judge_id=judge.id) }}">{{ judge.name }}</a><span>{{ judge.saved }} / {{ teams|length }}</span></li>{% endfor %}</ul>
       {% else %}<p>Judges will appear here when you create their codes.</p>{% endif %}
     </section>
+    <details class="reset-scores">
+      <summary class="button secondary">Reset all scores</summary>
+      <form method="post" action="{{ url_for('reset_scores') }}">
+        <p>This permanently clears every judge’s scores for all {{ teams|length }} teams. Judges keep their names and access codes.</p>
+        <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+        <input type="hidden" name="score_round" value="{{ score_round }}">
+        <button class="button" type="submit">Confirm reset</button>
+      </form>
+    </details>
   </aside>
 </div>
 {% endblock %}

@@ -94,8 +94,7 @@ progress::-moz-progress-bar { background: var(--pine); }
 .lineup-list a { text-decoration: none; font-weight: 600; }
 .lineup-list a:hover { background: #dae4d0; }
 .lineup-list a[aria-current] { background: var(--pine); color: #fff; }
-.waiting, .ordinal { color: var(--muted); }
-.ordinal { font: .8rem/1.65 ui-monospace, Consolas, monospace; }
+.ordinal { color: var(--muted); font: .8rem/1.65 ui-monospace, Consolas, monospace; }
 [aria-current] .ordinal { color: var(--lime); }
 .metadata { display: flex; flex-wrap: wrap; align-items: center; color: var(--muted); text-transform: uppercase; font-size: .8rem; letter-spacing: .085em; font-weight: 700; gap: .6rem; }
 .metadata span + span { padding-left: .7rem; border-left: 1px solid #aab8aa; }
@@ -140,6 +139,10 @@ small { color: var(--muted); font-size: .81rem; white-space: nowrap; font-weight
 .panel-list li { display: flex; justify-content: space-between; gap: .5rem; padding: .62rem 0; border-bottom: 1px solid var(--line); }
 .panel-list li span, .panel-list p { font-size: .9rem; color: var(--muted); }
 .panel-list p { padding-top: .8rem; }
+.reset-scores { margin-top: 1.6rem; }
+.reset-scores summary { cursor: pointer; color: #843a2b; }
+.reset-scores form { margin-top: .65rem; border: 1px solid #dfb9ae; border-radius: .5rem; background: #fff6f2; padding: 1rem; }
+.reset-scores form button { margin-top: .8rem; background: #873c2c; color: white; border: 0; }
 @media (max-width: 62rem) {
   .head-inner, .wrap { width: min(100% - 3rem, 77rem); }
   .workspace { grid-template-columns: 13.5rem minmax(0, 1fr); }

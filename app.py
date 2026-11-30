@@ -51,6 +51,7 @@ def initialize(filename):
         """)
         with db:
             db.execute("INSERT OR IGNORE INTO settings VALUES ('session_key', ?)", (secrets.token_hex(32),))
+            db.execute("INSERT OR IGNORE INTO settings VALUES ('score_round', '0')")
             return db.execute("SELECT value FROM settings WHERE name='session_key'").fetchone()[0]
     finally:
         db.close()
@@ -114,12 +115,14 @@ def sheets_for(judge_id):
     return {row["team_number"]: row for row in rows}
 
 
-def first_unscored(sheets):
-    return next((team for team in current_app.config["TEAMS"] if team.number not in sheets), None)
+def first_unscored(sheets, after_order=0):
+    teams = current_app.config["TEAMS"]
+    ordered = teams[after_order:] + teams[:after_order]
+    return next((team for team in ordered if team.number not in sheets), None)
 
 
-def progress_url(sheets):
-    team = first_unscored(sheets)
+def progress_url(sheets, after_order=0):
+    team = first_unscored(sheets, after_order)
     return url_for("scorecard", number=team.number) if team else url_for("complete")
 
 
@@ -271,19 +274,17 @@ def create_app(config=None):
         if team is None:
             abort(404)
         db = database()
-        if request.method == "POST":
-            # Serialize the order check and the write, including requests from two tabs.
-            db.execute("BEGIN IMMEDIATE")
+        # Read the round and sheet together. A submission and a reset cannot interleave.
+        db.execute("BEGIN IMMEDIATE" if request.method == "POST" else "BEGIN")
+        score_round = setting("score_round")
         sheets = sheets_for(g.judge["id"])
         saved = sheets.get(number)
-        upcoming = first_unscored(sheets)
-        if saved is None and team != upcoming:
-            if request.method == "POST":
-                abort(409, "Please score the teams in presentation order.")
-            return redirect(progress_url(sheets))
         error = None
         values = saved if saved is not None else {}
         if request.method == "POST":
+            # A form opened before the upgrade belongs to the original round.
+            if request.form.get("score_round", "0") != score_round:
+                abort(409, "The organizer reset all scores. Reopen the scorebook to enter scores for the new round.")
             revision = request.form.get("revision", type=int)
             if revision == 0 and saved is not None:
                 return redirect(progress_url(sheets), code=303)
@@ -307,10 +308,12 @@ def create_app(config=None):
                 db.commit()
                 flash(f"{team.name} saved · {weighted_score(values)} / {MAX_SCORE}")
                 sheets[number] = values
-                return redirect(progress_url(sheets), code=303)
+                if saved is not None and len(sheets) < len(teams):
+                    return redirect(url_for("scorecard", number=number), code=303)
+                return redirect(progress_url(sheets, after_order=team.order), code=303)
             db.rollback()
             error = "Choose one score from 0 to 5 for each of the six criteria."
-        return render_template("scorecard.html", team=team, saved=saved, sheets=sheets, upcoming=upcoming,
+        return render_template("scorecard.html", team=team, saved=saved, sheets=sheets, score_round=score_round,
                                values=values, error=error), 422 if error else 200
 
     @app.get("/complete")
@@ -336,10 +339,26 @@ def create_app(config=None):
     @app.get("/admin")
     @organizer_only
     def dashboard():
+        score_round = setting("score_round")
         judges, ranking = ranking_snapshot()
         submitted = sum(row["count"] for row in ranking)
         return render_template("dashboard.html", judges=judges, ranking=ranking, submitted=submitted,
-                               final=bool(judges) and submitted == len(teams) * len(judges))
+                               final=bool(judges) and submitted == len(teams) * len(judges), score_round=score_round)
+
+    @app.post("/admin/reset-scores")
+    @organizer_only
+    def reset_scores():
+        db = database()
+        with db:
+            # A repeated confirmation from an old dashboard must never clear the new round.
+            updated = db.execute("UPDATE settings SET value=CAST(value AS INTEGER)+1 "
+                                 "WHERE name='score_round' AND value=?", (request.form.get("score_round"),))
+            if updated.rowcount != 1:
+                flash("Scores were already reset. Review the current round before resetting again.")
+                return redirect(url_for("dashboard"), code=303)
+            removed = db.execute("DELETE FROM scorecards").rowcount
+        flash(f"Reset complete. Cleared {removed} saved scorecard{'s' if removed != 1 else ''}.")
+        return redirect(url_for("dashboard"), code=303)
 
     @app.post("/admin/judges")
     @organizer_only

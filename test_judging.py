@@ -2,6 +2,7 @@
 import csv
 import io
 import re
+import sqlite3
 import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
@@ -57,6 +58,7 @@ class EventTest(unittest.TestCase):
         page = client.get(path)
         data = dict(zip((item.key for item in RUBRIC), scores))
         data["revision"] = field(page, "revision") if version is None else version
+        data["score_round"] = field(page, "score_round")
         return post(client, path, page, data)
 
     def test_roster_order_and_full_panel(self):
@@ -95,12 +97,11 @@ class EventTest(unittest.TestCase):
         self.assertEqual([sheet[item.label] for item in RUBRIC], list("012345"))
         self.assertIn(b"Panelist One", self.admin.get("/admin/judges/1").data)
 
-    def test_resume_order_validation_access_and_edits(self):
+    def test_resume_validation_access_and_edits(self):
         code = self.invite("Test judge")
         client = self.login(code)
-        page = client.get("/score/12")
-        self.assertEqual(client.get("/score/18").location, "/score/12")
-        self.assertEqual(post(client, "/score/18", page, {"revision": "0"}).status_code, 409)
+        self.assertEqual(client.get("/score/18").status_code, 200)
+        self.assertEqual(client.get("/score/999").status_code, 404)
         self.assertEqual(client.post("/score/12", data={"revision": "0"}).status_code, 400)
         self.assertEqual(self.submit(client, 12, [5, 5]).status_code, 422)
         self.assertEqual(self.submit(client, 12, [5, 5, 5, 5, 5, 6]).status_code, 422)
@@ -120,6 +121,82 @@ class EventTest(unittest.TestCase):
         guest = self.app.test_client()
         self.assertEqual(post(guest, "/", guest.get("/"), {"code": code}).status_code, 401)
         self.assertEqual(self.login(replacement).get("/score").location, "/score/14")
+
+    def test_jump_to_any_team_and_edit_without_an_extra_vote(self):
+        client = self.login(self.invite("Mobile judge"))
+        initial = client.get("/score/12").get_data(as_text=True)
+        self.assertEqual([int(n) for n in re.findall(r'<a href="/score/(\d+)"', initial)], ORDER)
+        self.assertNotIn(b"Save final scorecard", client.get("/score/16").data)
+        self.assertEqual(self.submit(client, 16, [2] * 6).location, "/score/12")
+        self.assertEqual(self.submit(client, 18, [1] * 6).location, "/score/3")
+        self.assertEqual(self.submit(client, 16, [4] * 6).location, "/score/16")
+        self.assertEqual(field(client.get("/score/16"), "revision"), "2")
+        rows = csv_rows(self.admin.get("/admin/scorecards.csv"))
+        self.assertEqual({r["Team"]: r["Weighted total out of 70"] for r in rows},
+                         {"Flexfold": "56", "VenueFlow": "14"})
+        for number in reversed(ORDER[1:]):
+            if number not in (16, 18):
+                self.submit(client, number, [3] * 6)
+        self.assertIn(b"Save final scorecard", client.get("/score/12").data)
+        self.assertEqual(self.submit(client, 12, [0] * 6).location, "/complete")
+        self.assertEqual(self.submit(client, 16, [5] * 6).location, "/complete")
+        self.assertEqual(len(csv_rows(self.admin.get("/admin/scorecards.csv"))), 18)
+
+    def test_reset_clears_only_scores_and_rejects_previous_round_forms(self):
+        codes = [self.invite("First judge"), self.invite("Second judge")]
+        first, second = [self.login(code) for code in codes]
+        self.submit(first, 12, [1] * 6)
+        self.submit(second, 18, [4] * 6)
+        old_edit = first.get("/score/12")
+        old_blank = second.get("/score/16")
+        path = "/admin/reset-scores"
+        page = self.admin.get("/admin")
+        reset = {"score_round": field(page, "score_round")}
+        self.assertIn(b"Confirm reset", page.data)
+        self.assertEqual(self.admin.get(path).status_code, 405)
+        self.assertEqual(self.admin.post(path, data=reset).status_code, 400)
+        self.assertEqual(post(first, path, old_edit, reset).location, "/admin/login")
+        guest = self.app.test_client()
+        self.assertEqual(post(guest, path, guest.get("/"), reset).location, "/admin/login")
+        self.assertEqual(len(csv_rows(self.admin.get("/admin/scorecards.csv"))), 2)
+
+        self.assertEqual(post(self.admin, path, page, reset).location, "/admin")
+        self.assertIn(b"0 of 36 scorecards saved across 2 registered judges", self.admin.get("/admin").data)
+        self.assertEqual(csv_rows(self.admin.get("/admin/scorecards.csv")), [])
+        self.assertTrue(all(not row["Rank"] and not row["Mean out of 70"]
+                            for row in csv_rows(self.admin.get("/admin/ranking.csv"))))
+        restarted = create_app(self.config)
+        for code in codes:
+            self.assertEqual(self.login(code, restarted).get("/score").location, "/score/12")
+
+        scores = {item.key: "5" for item in RUBRIC}
+        self.assertEqual(post(second, "/score/16", old_blank, {**scores, "revision": "0", **reset}).status_code, 409)
+        self.assertEqual(post(second, "/score/16", old_blank, {**scores, "revision": "0"}).status_code, 409)
+        self.assertEqual(self.submit(first, 12, [3] * 6).status_code, 303)
+        self.assertEqual(post(first, "/score/12", old_edit, {**scores, "revision": "1", **reset}).status_code, 409)
+        self.assertEqual(post(self.admin, path, page, reset).location, "/admin")
+        rows = csv_rows(self.admin.get("/admin/scorecards.csv"))
+        self.assertEqual([r["Weighted total out of 70"] for r in rows], ["42"])
+
+    def test_upgrading_preserves_existing_scores_and_open_forms(self):
+        code = self.invite("Returning judge")
+        client = self.login(code)
+        self.submit(client, 12, [4] * 6)
+        # The deployed schema predates the score_round setting and hidden form field.
+        db = sqlite3.connect(self.config["DATABASE"])
+        try:
+            with db:
+                db.execute("DELETE FROM settings WHERE name='score_round'")
+        finally:
+            db.close()
+        upgraded = self.login(code, create_app(self.config))
+        page = upgraded.get("/score/12")
+        self.assertEqual(field(page, "revision"), "1")
+        self.assertEqual(field(page, "score_round"), "0")
+        self.assertEqual(csv_rows(self.admin.get("/admin/scorecards.csv"))[0]["Weighted total out of 70"], "56")
+        old_form = {"revision": "1", **{item.key: "5" for item in RUBRIC}}
+        self.assertEqual(post(upgraded, "/score/12", page, old_form).status_code, 303)
+        self.assertEqual(csv_rows(self.admin.get("/admin/scorecards.csv"))[0]["Weighted total out of 70"], "70")
 
     def test_simultaneous_saves_and_duplicate_invitation(self):
         page = self.admin.get("/admin")

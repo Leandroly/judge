@@ -61,14 +61,16 @@ python -m venv .venv
 ## 现场使用
 
 1. 在 `/admin` 登录。为每位评委输入姓名，点 **Create judge code**。复制页面当次显示的个人码，并把同一个首页网址和对应个人码私下发给该评委。
-2. 评委从 **NestWatch** 开始，给六项分别选择一个 0–5 的整数。点 **Save and continue** 后系统保存本组分数并打开下一组。已提交的评分保存在服务器上，换设备输入同一码即可接着评。尚未提交的选择仅存在于当前页面。
-3. 评委可以从 **Presentation order** 返回已评队伍修改。最后一组 **Flexfold** 保存后会显示个人完成清单。重复提交同一张表只计一次。
+2. 首次登录默认打开 **NestWatch**。在 **Presentation order** 中可以随时选择任意一组。六项各选一个 0–5 的整数，点 **Save and continue** 保存。系统按演示顺序打开下一支未评队伍，到列表末尾会从头查找。换设备用同一码登录会从最靠前的未评队伍继续。
+3. 回到已评队伍，点 **Save changes** 可更新原来的评分。切组前请先保存需要保留的修改。全部 18 组评完后会显示个人完成清单，仍可重新打开任一组改分。
 4. 后台点 **Refresh results** 查看最新排名，点击评委姓名查看该评委的逐项分数。**Download rankings CSV** 导出组排名、已评人数和平均分；**Download scorecards CSV** 导出评委、组号、队名、六项原始分、加权总分和 UTC 保存时间。
 5. 若评委丢失个人码，打开该评委后台详情查看 Judge ID，例如 3。在已激活的项目环境中运行以下命令，新码沿用原来的全部评分。
 
    ```bash
    python -m flask --app app replace-code 3
    ```
+
+6. 测试结束后，在 `/admin` 的 **Judging panel** 下方点 **Reset all scores → Confirm reset**，即可清空所有评委的评分。评委姓名、个人码和管理员密码会保留。只有点击确认才会清空，操作无法在后台撤销。
 
 ## 分数与排名
 
@@ -90,7 +92,7 @@ python -m venv .venv
 - 运行数据保存在 `instance/judging.sqlite3`，含评委身份、分数和后台设置。重新发布代码时保留该文件。发布包仅包含项目源码与赛事名单。
 - 在 PythonAnywhere 的 Bash 中，后续进入项目环境可执行 `workon senior-judging` 和 `cd ~/Judging`。
 
-快速自测使用独立临时数据库。测试覆盖完整的双评委评分、并列与零分、越序提交、并发与重复保存、换设备续评和 CSV 导出。
+快速自测使用独立临时数据库。测试覆盖完整的双评委评分、并列与零分、自由切组改分、并发与重复保存、换设备续评、重置和 CSV 导出。
 
 ```powershell
 .\.venv\Scripts\python.exe -m unittest -v
