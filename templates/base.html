@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#133d34">
+  <title>{% block title %}Judging sheet{% endblock %} · Senior Design</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='scorebook.css') }}">
+  <script defer src="{{ url_for('static', filename='scorebook.js') }}"></script>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="site-head"><div class="head-inner">
+    <a class="brand" href="{{ url_for('dashboard') if session.get('organizer_token') else url_for('index') }}">
+      <span class="brand-icon" aria-hidden="true"><i></i><i></i><i></i></span>
+      <span>Senior Design</span><span class="brand-sub">Scorebook</span>
+    </a>
+    <nav aria-label="Account">
+      {% if session.get('judge_id') or session.get('organizer_token') %}
+        {% if g.judge %}<span class="identity">{{ g.judge.name }}</span>{% endif %}
+        <form method="post" action="{{ url_for('logout') }}"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><button class="nav-link" type="submit">Sign out</button></form>
+      {% elif organizer %}<a class="nav-link" href="{{ url_for('index') }}">Judge sign-in</a>
+      {% else %}<a class="nav-link" href="{{ url_for('dashboard') }}">Organizer sign-in</a>{% endif %}
+    </nav>
+  </div></header>
+  <main id="main" class="wrap">
+    {% for kind, message in get_flashed_messages(with_categories=true) %}
+      {% if kind == 'invitation' %}
+        <div class="notice invite" role="status"><strong>Personal code for {{ message.name }}</strong>
+          <code>{{ message.code }}</code><span>Copy this code now and share it privately with this judge.</span></div>
+      {% else %}<div role="status" class="notice">{{ message }}</div>{% endif %}
+    {% endfor %}
+    {% block content %}{% endblock %}
+  </main>
+</body>
+</html>

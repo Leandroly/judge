@@ -1,0 +1,388 @@
+import csv
+import hashlib
+import io
+import os
+import secrets
+import sqlite3
+from collections import defaultdict
+from datetime import timedelta
+from fractions import Fraction
+from functools import wraps
+from pathlib import Path
+
+import click
+from flask import (Flask, Response, abort, current_app, flash, g, redirect,
+                   render_template, request, session, url_for)
+from werkzeug.security import check_password_hash, generate_password_hash
+
+from event import MAX_SCORE, RUBRIC, load_teams, weighted_score
+
+
+ROOT = Path(__file__).resolve().parent
+FIELDS = ", ".join(item.key for item in RUBRIC)
+SCORE_COLUMNS = ", ".join(
+    f"{item.key} INTEGER NOT NULL CHECK(typeof({item.key}) = 'integer' AND {item.key} BETWEEN 0 AND 5)"
+    for item in RUBRIC
+)
+
+
+def connect(filename):
+    connection = sqlite3.connect(filename, timeout=12)
+    connection.row_factory = sqlite3.Row
+    connection.execute("PRAGMA foreign_keys=ON")
+    return connection
+
+
+def initialize(filename):
+    db = connect(filename)
+    try:
+        db.executescript(f"""
+            CREATE TABLE IF NOT EXISTS settings (name TEXT PRIMARY KEY, value TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS judges (
+                id INTEGER PRIMARY KEY, name TEXT NOT NULL, code_hash TEXT NOT NULL UNIQUE,
+                invitation_request TEXT NOT NULL UNIQUE
+            );
+            CREATE TABLE IF NOT EXISTS scorecards (
+                judge_id INTEGER NOT NULL REFERENCES judges(id), team_number INTEGER NOT NULL,
+                {SCORE_COLUMNS}, revision INTEGER NOT NULL DEFAULT 1,
+                updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                PRIMARY KEY(judge_id, team_number)
+            );
+        """)
+        with db:
+            db.execute("INSERT OR IGNORE INTO settings VALUES ('session_key', ?)", (secrets.token_hex(32),))
+            return db.execute("SELECT value FROM settings WHERE name='session_key'").fetchone()[0]
+    finally:
+        db.close()
+
+
+def database():
+    if "database" not in g:
+        g.database = connect(current_app.config["DATABASE"])
+    return g.database
+
+
+def setting(name):
+    row = database().execute("SELECT value FROM settings WHERE name=?", (name,)).fetchone()
+    return row["value"] if row else None
+
+
+def csrf_token():
+    if "_csrf" not in session:
+        session["_csrf"] = secrets.token_urlsafe(32)
+    return session["_csrf"]
+
+
+def code_hash(code):
+    normalized = "".join(code.split()).replace("-", "").upper()
+    return hashlib.sha256(normalized.encode()).hexdigest()
+
+
+def new_judge_code():
+    raw = secrets.token_hex(8).upper()
+    return "-".join(raw[i:i+4] for i in range(0, len(raw), 4))
+
+
+def sign_in(**identity):
+    session.clear()
+    session.permanent = True
+    session.update(identity)
+
+
+def judge_only(view):
+    @wraps(view)
+    def wrapped(*args, **kwargs):
+        g.judge = database().execute("SELECT id, name FROM judges WHERE id=?",
+                                     (session.get("judge_id"),)).fetchone()
+        if g.judge is None:
+            return redirect(url_for("index"))
+        return view(*args, **kwargs)
+    return wrapped
+
+
+def organizer_only(view):
+    @wraps(view)
+    def wrapped(*args, **kwargs):
+        if not session.get("organizer_token") or session["organizer_token"] != setting("organizer_token"):
+            return redirect(url_for("organizer_login"))
+        return view(*args, **kwargs)
+    return wrapped
+
+
+def sheets_for(judge_id):
+    rows = database().execute("SELECT * FROM scorecards WHERE judge_id=?", (judge_id,))
+    return {row["team_number"]: row for row in rows}
+
+
+def first_unscored(sheets):
+    return next((team for team in current_app.config["TEAMS"] if team.number not in sheets), None)
+
+
+def progress_url(sheets):
+    team = first_unscored(sheets)
+    return url_for("scorecard", number=team.number) if team else url_for("complete")
+
+
+def ranking_snapshot():
+    db = database()
+    db.execute("BEGIN")
+    try:
+        judges = db.execute("""
+            SELECT j.id, j.name, COUNT(s.team_number) AS saved
+            FROM judges j LEFT JOIN scorecards s ON s.judge_id=j.id
+            GROUP BY j.id ORDER BY j.name COLLATE NOCASE, j.id
+        """).fetchall()
+        totals = defaultdict(list)
+        for sheet in db.execute("SELECT * FROM scorecards"):
+            totals[sheet["team_number"]].append(weighted_score(sheet))
+    finally:
+        db.rollback()  # End the read snapshot before rendering.
+    rows = []
+    for team in current_app.config["TEAMS"]:
+        scores = totals[team.number]
+        mean = Fraction(sum(scores), len(scores)) if scores else None
+        rows.append(dict(team=team, count=len(scores), mean=mean, rank=None))
+    rows.sort(key=lambda row: (row["mean"] is None, -(row["mean"] or 0), row["team"].order))
+    previous = rank = None
+    for position, row in enumerate(rows, 1):
+        if row["mean"] is not None:
+            if row["mean"] != previous:
+                rank = position
+                previous = row["mean"]
+            row["rank"] = rank
+    return judges, rows
+
+
+def csv_response(filename, header, rows):
+    output = io.StringIO(newline="")
+    writer = csv.writer(output)
+    writer.writerow(header)
+    for row in rows:
+        writer.writerow(["'" + cell if isinstance(cell, str) and cell.lstrip().startswith(("=", "+", "-", "@"))
+                         else cell for cell in row])
+    return Response("\ufeff" + output.getvalue(), mimetype="text/csv",
+                    headers={"Content-Disposition": f'attachment; filename="{filename}"'})
+
+
+def create_app(config=None):
+    instance = Path(os.environ.get("JUDGING_INSTANCE", ROOT / "instance")).resolve()
+    app = Flask(__name__, instance_path=str(instance))
+    app.config.from_mapping(DATABASE=instance / "judging.sqlite3", TEAMS=load_teams(ROOT / "data"),
+                            SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE="Lax",
+                            PERMANENT_SESSION_LIFETIME=timedelta(days=7), MAX_CONTENT_LENGTH=16384)
+    app.config.update(config or {})
+    Path(app.config["DATABASE"]).parent.mkdir(parents=True, exist_ok=True)
+    app.secret_key = initialize(app.config["DATABASE"])
+    teams = app.config["TEAMS"]
+    by_number = {team.number: team for team in teams}
+    app.jinja_env.globals.update(rubric=RUBRIC, maximum=MAX_SCORE, teams=teams,
+                                 csrf_token=csrf_token, weighted_score=weighted_score,
+                                 new_request_id=lambda: secrets.token_urlsafe(18))
+    app.jinja_env.filters["mean_points"] = lambda mean: f"{float(mean):.2f}" if mean is not None else "—"
+
+    @app.teardown_appcontext
+    def close_database(_error):
+        db = g.pop("database", None)
+        if db is not None:
+            db.close()
+
+    @app.before_request
+    def check_csrf():
+        if request.method == "POST":
+            supplied = request.form.get("_csrf", "")
+            token = session.get("_csrf")
+            if not token or not secrets.compare_digest(supplied.encode(), token.encode()):
+                abort(400, "This form has expired. Reopen the page and try again.")
+
+    @app.after_request
+    def response_headers(response):
+        if request.endpoint != "static":
+            response.headers["Cache-Control"] = "no-store"
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["Referrer-Policy"] = "same-origin"
+        response.headers["X-Frame-Options"] = "DENY"
+        return response
+
+    @app.errorhandler(sqlite3.OperationalError)
+    def database_error(error):
+        if "locked" not in str(error).lower() and "busy" not in str(error).lower():
+            raise error
+        return render_template("message.html", heading="Please try again",
+                               message="The scorebook is busy. Go back and submit the form again."), 503, {"Retry-After": "3"}
+
+    @app.errorhandler(400)
+    @app.errorhandler(409)
+    def form_error(error):
+        return render_template("message.html", heading="Check your scorecard", message=error.description), error.code
+
+    @app.cli.command("set-admin")
+    @click.password_option(prompt="Organizer password (at least 12 characters)")
+    def set_admin(password):
+        """Set or change the organizer password without displaying it."""
+        if len(password) < 12:
+            raise click.ClickException("Use at least 12 characters.")
+        db = database()
+        with db:
+            db.executemany("INSERT OR REPLACE INTO settings VALUES (?, ?)",
+                           [("admin_hash", generate_password_hash(password)),
+                            ("organizer_token", secrets.token_hex(24))])
+        click.echo("Organizer password saved. Open /admin to register your judges.")
+
+    @app.cli.command("replace-code")
+    @click.argument("judge_id", type=int)
+    def replace_code(judge_id):
+        """Issue a replacement code for an existing judge, keeping saved scores."""
+        code = new_judge_code()
+        db = database()
+        with db:
+            judge = db.execute("SELECT name FROM judges WHERE id=?", (judge_id,)).fetchone()
+            if judge is None:
+                raise click.ClickException("Judge ID not found.")
+            db.execute("UPDATE judges SET code_hash=? WHERE id=?", (code_hash(code), judge_id))
+        click.echo(f"{judge['name']} · {code}")
+
+    @app.route("/", methods=["GET", "POST"])
+    def index():
+        if session.get("judge_id"):
+            return redirect(url_for("resume"))
+        if request.method == "POST":
+            judge = database().execute("SELECT id FROM judges WHERE code_hash=?",
+                                       (code_hash(request.form.get("code", "")),)).fetchone()
+            if judge is None:
+                return render_template("entry.html", error="That code was not recognized. Check the code from your organizer."), 401
+            sign_in(judge_id=judge["id"])
+            return redirect(url_for("resume"), code=303)
+        return render_template("entry.html")
+
+    @app.post("/sign-out")
+    def logout():
+        session.clear()
+        return redirect(url_for("index"), code=303)
+
+    @app.get("/score")
+    @judge_only
+    def resume():
+        return redirect(progress_url(sheets_for(g.judge["id"])))
+
+    @app.route("/score/<int:number>", methods=["GET", "POST"])
+    @judge_only
+    def scorecard(number):
+        team = by_number.get(number)
+        if team is None:
+            abort(404)
+        db = database()
+        if request.method == "POST":
+            # Serialize the order check and the write, including requests from two tabs.
+            db.execute("BEGIN IMMEDIATE")
+        sheets = sheets_for(g.judge["id"])
+        saved = sheets.get(number)
+        upcoming = first_unscored(sheets)
+        if saved is None and team != upcoming:
+            if request.method == "POST":
+                abort(409, "Please score the teams in presentation order.")
+            return redirect(progress_url(sheets))
+        error = None
+        values = saved if saved is not None else {}
+        if request.method == "POST":
+            revision = request.form.get("revision", type=int)
+            if revision == 0 and saved is not None:
+                return redirect(progress_url(sheets), code=303)
+            if revision != (saved["revision"] if saved is not None else 0):
+                abort(409, "Another tab saved this sheet. Reopen it to review the latest scores before editing.")
+            values = {}
+            for item in RUBRIC:
+                choices = request.form.getlist(item.key)
+                if len(choices) == 1 and choices[0] in ("0", "1", "2", "3", "4", "5"):
+                    values[item.key] = int(choices[0])
+            if len(values) == len(RUBRIC):
+                parameters = [values[item.key] for item in RUBRIC]
+                if saved is not None:
+                    updates = ", ".join(f"{item.key}=?" for item in RUBRIC)
+                    db.execute(f"UPDATE scorecards SET {updates}, revision=revision+1, updated_at=CURRENT_TIMESTAMP "
+                               "WHERE judge_id=? AND team_number=?", (*parameters, g.judge["id"], number))
+                else:
+                    placeholders = ", ".join("?" for _ in RUBRIC)
+                    db.execute(f"INSERT INTO scorecards (judge_id,team_number,{FIELDS}) VALUES (?,?,{placeholders})",
+                               (g.judge["id"], number, *parameters))
+                db.commit()
+                flash(f"{team.name} saved · {weighted_score(values)} / {MAX_SCORE}")
+                sheets[number] = values
+                return redirect(progress_url(sheets), code=303)
+            db.rollback()
+            error = "Choose one score from 0 to 5 for each of the six criteria."
+        return render_template("scorecard.html", team=team, saved=saved, sheets=sheets, upcoming=upcoming,
+                               values=values, error=error), 422 if error else 200
+
+    @app.get("/complete")
+    @judge_only
+    def complete():
+        sheets = sheets_for(g.judge["id"])
+        if first_unscored(sheets):
+            return redirect(progress_url(sheets))
+        return render_template("complete.html", sheets=sheets)
+
+    @app.route("/admin/login", methods=["GET", "POST"])
+    def organizer_login():
+        if session.get("organizer_token") and session["organizer_token"] == setting("organizer_token"):
+            return redirect(url_for("dashboard"))
+        if request.method == "POST":
+            stored = setting("admin_hash")
+            if not stored or not check_password_hash(stored, request.form.get("password", "")):
+                return render_template("entry.html", organizer=True, error="The organizer password was not recognized."), 401
+            sign_in(organizer_token=setting("organizer_token"))
+            return redirect(url_for("dashboard"), code=303)
+        return render_template("entry.html", organizer=True)
+
+    @app.get("/admin")
+    @organizer_only
+    def dashboard():
+        judges, ranking = ranking_snapshot()
+        submitted = sum(row["count"] for row in ranking)
+        return render_template("dashboard.html", judges=judges, ranking=ranking, submitted=submitted,
+                               final=bool(judges) and submitted == len(teams) * len(judges))
+
+    @app.post("/admin/judges")
+    @organizer_only
+    def add_judge():
+        name = request.form.get("name", "").strip()
+        invitation = request.form.get("invitation", "")
+        if not (1 <= len(name) <= 80 and 1 <= len(invitation) <= 64):
+            abort(400, "Enter a judge name of up to 80 characters and try again.")
+        code = new_judge_code()
+        db = database()
+        with db:
+            cursor = db.execute("INSERT INTO judges(name,code_hash,invitation_request) VALUES(?,?,?) "
+                                "ON CONFLICT(invitation_request) DO NOTHING", (name, code_hash(code), invitation))
+        if cursor.rowcount:
+            flash({"name": name, "code": code}, "invitation")
+        return redirect(url_for("dashboard"), code=303)
+
+    @app.get("/admin/judges/<int:judge_id>")
+    @organizer_only
+    def judge_detail(judge_id):
+        judge = database().execute("SELECT id, name FROM judges WHERE id=?", (judge_id,)).fetchone()
+        if judge is None:
+            abort(404)
+        return render_template("judge_detail.html", judge=judge, sheets=sheets_for(judge_id))
+
+    @app.get("/admin/ranking.csv")
+    @organizer_only
+    def export_ranking():
+        judges, ranking = ranking_snapshot()
+        return csv_response("team-ranking.csv",
+                            ["Rank", "Presentation order", "Team #", "Team", "Judges scored", "Judges registered", "Mean out of 70"],
+                            ((r["rank"], r["team"].order, r["team"].number, r["team"].name, r["count"],
+                              len(judges), f'{float(r["mean"]):.6f}' if r["mean"] is not None else "") for r in ranking))
+
+    @app.get("/admin/scorecards.csv")
+    @organizer_only
+    def export_sheets():
+        rows = database().execute("SELECT s.*, j.name FROM scorecards s JOIN judges j ON j.id=s.judge_id "
+                                  "ORDER BY j.id, s.team_number").fetchall()
+        return csv_response("judge-scorecards.csv", ["Judge ID", "Judge", "Presentation order", "Team #", "Team",
+                            *(item.label for item in RUBRIC), "Weighted total out of 70", "Saved (UTC)"],
+                            ((s["judge_id"], s["name"], by_number[s["team_number"]].order, s["team_number"],
+                              by_number[s["team_number"]].name, *(s[item.key] for item in RUBRIC),
+                              weighted_score(s), s["updated_at"]) for s in rows))
+
+    return app

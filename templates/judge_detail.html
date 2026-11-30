@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% block title %}{{ judge.name }} · Scorecards{% endblock %}
+{% block content %}
+<section class="page-title"><a href="{{ url_for('dashboard') }}">Back to panel results</a>
+  <h1>{{ judge.name }}</h1><p>Judge #{{ judge.id }} · {{ sheets|length }} of {{ teams|length }} scorecards saved. Each criterion shows the judge's original 0–5 score.</p>
+</section>
+<div class="table-wrap" tabindex="0" role="region" aria-label="Judge scorecards"><table>
+  <thead><tr><th>Team</th>{% for item in rubric %}<th class="num">{{ item.label }} <small>×{{ item.weight }}</small></th>{% endfor %}<th class="num">Total / {{ maximum }}</th></tr></thead>
+  <tbody>{% for team in teams %}{% set sheet = sheets.get(team.number) %}
+    <tr><th scope="row">{{ team.name }}</th>{% for item in rubric %}<td class="num">{{ sheet[item.key] if sheet else '—' }}</td>{% endfor %}<td class="num score-number">{{ weighted_score(sheet) if sheet else '—' }}</td></tr>
+  {% endfor %}</tbody>
+</table></div>
+{% endblock %}

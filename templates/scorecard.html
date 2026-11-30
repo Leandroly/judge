@@ -1,0 +1,62 @@
+{% extends "base.html" %}
+{% block title %}{{ team.name }} · Scorecard{% endblock %}
+{% block content %}
+<div class="workspace">
+  <aside class="rail">
+    <details class="lineup" open>
+      <summary>Presentation order <span class="disclosure" aria-hidden="true"></span></summary>
+      <div class="rail-progress">
+        <div><span>Your progress</span><strong>{{ sheets|length }} / {{ teams|length }}</strong></div>
+        <progress value="{{ sheets|length }}" max="{{ teams|length }}" aria-label="Scorecards saved"></progress>
+      </div>
+      <ol class="lineup-list">
+        {% for entry in teams %}
+        {% set accessible = entry.number in sheets or entry == upcoming %}
+        <li>
+          {% if accessible %}<a href="{{ url_for('scorecard', number=entry.number) }}" {% if entry == team %}aria-current="page"{% endif %}>
+          {% else %}<span class="waiting">{% endif %}
+            <span class="ordinal">{{ '%02d'|format(entry.order) }}</span>
+            <span>{{ entry.name }}</span>
+            {% if entry.number in sheets %}<span class="check" aria-label="Saved">✓</span>{% endif %}
+          {% if accessible %}</a>{% else %}</span>{% endif %}
+        </li>
+        {% endfor %}
+      </ol>
+    </details>
+  </aside>
+  <section class="sheet">
+    <div class="metadata"><span>Presentation {{ '%02d'|format(team.order) }} / {{ teams|length }}</span><span>Team {{ team.number }}</span></div>
+    <h1>{{ team.name }}</h1>
+    <p class="members">{{ team.members|join(' · ') }}</p>
+    <form method="post" class="score-form" data-score-form>
+      <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+      <input type="hidden" name="revision" value="{{ saved.revision if saved else 0 }}">
+      <div class="section-heading"><h2>Judging sheet</h2><span>{{ 'Editing a saved sheet' if saved else 'Select one score per row' }}</span></div>
+      {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+      {% for item in rubric %}
+      <fieldset class="criterion" data-weight="{{ item.weight }}">
+        <legend class="sr-only">{{ item.label }}, weight {{ item.weight }}</legend>
+        <div class="criterion-inner"><div>
+          <div class="criterion-title"><h3>{{ item.label }}</h3><span class="weight" aria-label="Weight {{ item.weight }}">×{{ item.weight }}</span></div>
+          <p id="desc-{{ item.key }}">{{ item.description }}</p>
+        </div>
+        <div class="choices">
+          {% for score in range(6) %}
+            <label class="choice">
+              <input type="radio" name="{{ item.key }}" value="{{ score }}" aria-describedby="desc-{{ item.key }}" {% if values[item.key] == score %}checked{% endif %} required>
+              <span>{{ score }}</span>
+            </label>
+          {% endfor %}
+        </div></div>
+      </fieldset>
+      {% endfor %}
+      <div class="save-bar">
+        <div><span class="caption" data-total-title>Weighted total</span>
+          <div class="total" aria-live="polite"><strong data-total>{{ weighted_score(values) if values|length >= rubric|length else '—' }}</strong><span> / {{ maximum }}</span></div>
+        </div>
+        <button type="submit" class="button primary">{{ 'Save changes' if saved else ('Save final scorecard' if team.order == teams|length else 'Save and continue') }}</button>
+      </div>
+    </form>
+  </section>
+</div>
+{% endblock %}

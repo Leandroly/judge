@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+{% block title %}Panel results{% endblock %}
+{% block content %}
+<section class="page-title"><div class="metadata"><span>Organizer dashboard</span></div>
+  <h1>Panel results</h1>
+  <p>{{ submitted }} of {{ teams|length * judges|length }} scorecards saved across {{ judges|length }} registered {{ 'judge' if judges|length == 1 else 'judges' }}.</p>
+</section>
+<div class="admin-grid">
+  <section>
+    <div class="section-heading"><h2>Team ranking</h2><a href="{{ url_for('dashboard') }}">Refresh results</a></div>
+    <div class="ranking-note"><strong>{{ 'Final ranking' if final else 'Provisional ranking' }}</strong>
+      <span>{{ 'Every registered judge has scored every team.' if final else 'Scores update as each judge submits a sheet.' }} Teams are ranked by mean weighted score out of {{ maximum }}.</span></div>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Rank</th><th>Team</th><th class="num">Judges scored</th><th class="num">Mean / {{ maximum }}</th></tr></thead>
+      <tbody>{% for row in ranking %}<tr>
+        <td class="rank">{{ row.rank if row.rank is not none else '—' }}</td>
+        <th scope="row">{{ row.team.name }} <small>#{{ row.team.number }}</small></th>
+        <td class="num">{{ row.count }} / {{ judges|length }}</td><td class="num score-number">{{ row.mean|mean_points }}</td>
+      </tr>{% endfor %}</tbody>
+    </table></div>
+    <div class="actions"><a class="button secondary" href="{{ url_for('export_ranking') }}">Download rankings CSV</a><a class="button secondary" href="{{ url_for('export_sheets') }}">Download scorecards CSV</a></div>
+  </section>
+  <aside class="panel-side">
+    <section class="admin-card"><h2>Add a judge</h2>
+      <p>Create one personal code per judge. Send each judge their code with the same <a href="{{ url_for('index') }}">judging link</a>.</p>
+      <form method="post" action="{{ url_for('add_judge') }}">
+        <input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="invitation" value="{{ new_request_id() }}">
+        <label for="name">Judge name</label><input id="name" type="text" name="name" maxlength="80" required>
+        <button type="submit" class="button primary full">Create judge code</button>
+      </form>
+    </section>
+    <section class="panel-list"><div class="section-heading"><h2>Judging panel</h2><span>{{ judges|length }}</span></div>
+      {% if judges %}<ul>{% for judge in judges %}<li><a href="{{ url_for('judge_detail', judge_id=judge.id) }}">{{ judge.name }}</a><span>{{ judge.saved }} / {{ teams|length }}</span></li>{% endfor %}</ul>
+      {% else %}<p>Judges will appear here when you create their codes.</p>{% endif %}
+    </section>
+  </aside>
+</div>
+{% endblock %}

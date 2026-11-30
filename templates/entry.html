@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+{% block title %}{{ 'Organizer sign-in' if organizer else 'Judge sign-in' }}{% endblock %}
+{% block content %}
+<div class="entry-grid">
+  <section class="cover">
+    <h1>Senior Design<br><em>Judging Sheet</em></h1>
+    <p>Score each team in presentation order using the six weighted criteria below.</p>
+    <dl class="cover-stats">
+      <div><dt>Teams</dt><dd>{{ teams|length }}</dd></div>
+      <div><dt>Criteria</dt><dd>{{ rubric|length }}</dd></div>
+      <div><dt>Points per team</dt><dd>{{ maximum }}</dd></div>
+    </dl>
+  </section>
+  <section class="entry-card" aria-labelledby="access-title">
+    <span class="access-icon" aria-hidden="true"><i></i></span>
+    <h2 id="access-title">{{ 'Organizer sign-in' if organizer else 'Judge sign-in' }}</h2>
+    <p>{{ 'Manage the judging panel and view event results.' if organizer else 'Enter your personal code to open or resume your judging sheet.' }}</p>
+    <form method="post" action="{{ url_for('organizer_login' if organizer else 'index') }}">
+      <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+      {% if organizer %}
+        <label for="password">Organizer password</label>
+        <input type="password" id="password" name="password" autocomplete="current-password" required>
+      {% else %}
+        <label for="code">Judge code</label>
+        <input id="code" class="code-input" type="text" name="code" placeholder="XXXX-XXXX-XXXX-XXXX" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="64" required>
+      {% endif %}
+      {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+      <button type="submit" class="button primary full">{{ 'Open dashboard' if organizer else 'Open judging sheet' }}</button>
+    </form>
+  </section>
+</div>
+<section class="rubric-section" aria-labelledby="rubric-heading">
+  <div class="section-heading"><h2 id="rubric-heading">Scoring rubric</h2><span>0–5 per criterion</span></div>
+  <div class="rubric-grid">
+    {% for item in rubric %}
+    <article class="rubric-item">
+      <div class="rubric-top"><h3>{{ item.label }}</h3><span class="weight" aria-label="Weight {{ item.weight }}">×{{ item.weight }}</span></div>
+      <p>{{ item.description }}</p>
+    </article>
+    {% endfor %}
+  </div>
+</section>
+{% endblock %}

@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% block title %}Completed scorecards{% endblock %}
+{% block content %}
+<section class="page-title"><div class="metadata"><span>{{ g.judge.name }}</span></div>
+  <h1>Judging complete</h1><p>All {{ teams|length }} scorecards are saved. Select a team to review or update your scores.</p>
+</section>
+<div class="table-wrap"><table>
+  <thead><tr><th>Order</th><th>Team #</th><th>Team</th><th class="num">Score / {{ maximum }}</th></tr></thead>
+  <tbody>{% for team in teams %}<tr><td>{{ team.order }}</td><td>{{ team.number }}</td>
+    <th scope="row"><a href="{{ url_for('scorecard', number=team.number) }}">{{ team.name }}</a></th>
+    <td class="num">{{ weighted_score(sheets[team.number]) }}</td></tr>{% endfor %}</tbody>
+</table></div>
+{% endblock %}
