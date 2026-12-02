@@ -362,24 +362,23 @@ class EventTest(unittest.TestCase):
 
     def test_rubric_is_on_scorecards_only_and_explains_the_scale_and_weights(self):
         judge = self.login(self.invite("Rubric reader"))
-        self.submit(judge, 12, [0, 3, 0, 0, 0, 0])
+        self.submit(judge, 12, [1, 3, 0, 0, 0, 0])
         sheet = judge.get("/score/12").get_data(as_text=True)
         guest = self.app.test_client()
         for route in ("/", "/admin/login"):
             page = guest.get(route).get_data(as_text=True)
             self.assertNotIn("Scoring rubric", page)
             self.assertNotIn("Technical approach", page)
-            self.assertNotIn('aria-label="Rating scale"', page)
-        for score, label in enumerate(("No evidence", "Minimal evidence", "Limited evidence",
-                                       "Adequate evidence", "Strong evidence", "Fully meets the criterion")):
-            self.assertIn(f"<strong>{score}</strong> {label}", sheet)
-        self.assertIn("3 × 4 = 12 of 20 points", sheet)
-        self.assertIn("70 points in total", sheet)
+            self.assertNotIn('class="rubric-guide"', page)
+        self.assertIn("<strong>0</strong> (no evidence)", sheet)
+        self.assertIn("<strong>5</strong> (fully meets the criterion)", sheet)
+        self.assertIn("Technical approach (weight 4) adds <strong>12 points</strong> to the 70-point total", sheet)
         for criterion in RUBRIC:
-            self.assertIn(f"{criterion.label} <strong>×{criterion.weight}</strong>", sheet)
-            self.assertIn(f"Weight {criterion.weight} · {5 * criterion.weight} pts max", sheet)
-        self.assertIn("data-points>3 × 4 = 12 of 20 points", sheet)
-        self.assertIn("data-points>0 × 3 = 0 of 15 points", sheet)
+            self.assertIn(f'<h3>{criterion.label}</h3><span class="weight">Weight {criterion.weight}</span>', sheet)
+        self.assertNotIn("pts max", sheet)
+        self.assertIn("data-points>1 × 1 = 1 point</p>", sheet)
+        self.assertIn("data-points>3 × 4 = 12 points</p>", sheet)
+        self.assertIn("data-points>0 × 3 = 0 points</p>", sheet)
 
 
 if __name__ == "__main__":

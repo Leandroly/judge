@@ -1,21 +1,9 @@
 {% macro instructions(rubric, maximum) %}
   {% set example = rubric|selectattr('key', 'equalto', 'approach')|first %}
-  <div class="rubric-guide">
-    <p><strong>Rate each criterion from 0 to 5</strong> based on the evidence the team presents.</p>
-    <ul class="rubric-key" aria-label="Rating scale">
-      {% for label in ['No evidence', 'Minimal evidence', 'Limited evidence', 'Adequate evidence', 'Strong evidence', 'Fully meets the criterion'] %}
-      <li><strong>{{ loop.index0 }}</strong> {{ label }}</li>
-      {% endfor %}
-    </ul>
-    <p><strong>Each rating is multiplied by its weight.</strong> For example, a 3 in {{ example.label }} earns <strong>3 × {{ example.weight }} = {{ 3 * example.weight }} of {{ 5 * example.weight }} points</strong>. The team can earn {{ maximum }} points in total.</p>
-    <ul class="rubric-key" aria-label="Criterion weights">
-      {% for item in rubric %}
-      <li>{{ item.label }} <strong>×{{ item.weight }}</strong></li>
-      {% endfor %}
-    </ul>
-  </div>
+  <p class="rubric-guide">Rate each item from <strong>0</strong> (no evidence) to <strong>5</strong> (fully meets the criterion).
+    A 3 in {{ example.label }} (weight {{ example.weight }}) adds <strong>{{ 3 * example.weight }} points</strong> to the {{ maximum }}-point total.</p>
 {% endmacro %}
 
 {% macro weight_label(item) -%}
-  <span class="weight">Weight {{ item.weight }} · {{ 5 * item.weight }} pts max</span>
+  <span class="weight">Weight {{ item.weight }}</span>
 {%- endmacro %}

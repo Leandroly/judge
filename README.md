@@ -76,7 +76,7 @@ python -m venv .venv
 
 ## 分数与排名
 
-评委登录后，每组评分表顶部列出 0–5 各分值的含义，以及六项权重。每项选择 0–5 的原始分，系统乘以权重后计入总分。例如 Technical approach 每 1 分计入总分 4 分，选择 3 时得 12 分，该项最高 20 分。每项旁边也会显示所选分数的换算。Value proposition 评的是 proof of concept 是否展示了对目标用户的价值。
+每项选择 0–5 分，旁边的 **Weight** 表示该项权重。例如 Technical approach 的权重为 4，选择 3 分就计入 12 分。Value proposition 评的是 proof of concept 是否展示了对目标用户的价值。
 
 ```text
 单张总分 = 1 × Problem statement + 4 × Technical approach

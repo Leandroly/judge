@@ -49,7 +49,7 @@
             </label>
           {% endfor %}
         </div>
-        <p class="criterion-points" data-points>{% if values[item.key] is defined %}{{ values[item.key] }} × {{ item.weight }} = {{ values[item.key] * item.weight }} of {{ 5 * item.weight }} points{% endif %}</p>
+        <p class="criterion-points" data-points>{% if values[item.key] is defined %}{% set earned = values[item.key] * item.weight %}{{ values[item.key] }} × {{ item.weight }} = {{ earned }} {{ 'point' if earned == 1 else 'points' }}{% endif %}</p>
         </div></div>
       </fieldset>
       {% endfor %}

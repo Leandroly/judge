@@ -68,8 +68,6 @@ input:not([type=hidden], [type=radio]) { background: white; border: 1px solid #a
 .section-heading { padding-bottom: .85rem; border-bottom: 1px solid #b9c6b9; }
 .section-heading > span, .section-heading > a { font-size: .875rem; color: var(--muted); }
 .rubric-guide { padding: .85rem 1rem; margin: .8rem 0; border-left: .2rem solid #79966c; background: #edf1e6; }
-.rubric-key { display: flex; flex-wrap: wrap; gap: .25rem 1rem; list-style: none; padding: 0; margin: .35rem 0 0; font-size: .93rem; }
-.rubric-key + p { margin-top: .8rem; }
 .criterion-title { flex-wrap: wrap; }
 .criterion p.criterion-points { font-size: .86rem; margin: .3rem 0 0; min-height: 1.3em; }
 .judge-code { display: flex; flex-wrap: wrap; align-items: baseline; gap: .15rem .45rem; margin-top: .18rem; font-size: .86rem; color: var(--muted); }
@@ -173,7 +171,6 @@ small { color: var(--muted); font-size: .81rem; white-space: nowrap; font-weight
   .entry-card { padding-top: 1.35rem; }
   .access-icon { display: none; }
   .entry-card > p { margin-bottom: 1rem; }
-  .rubric-key { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .rail { padding: .75rem; }
   .workspace { gap: 1.35rem; }
   .lineup-list li > * { min-height: 2.45rem; align-items: center; }

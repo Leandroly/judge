@@ -12,7 +12,7 @@ if (scoreForm) {
       const breakdown = criterion.querySelector("[data-points]");
       if (choice) {
         const earned = Number(choice.value) * weight;
-        breakdown.textContent = `${choice.value} × ${weight} = ${earned} of ${5 * weight} points`;
+        breakdown.textContent = `${choice.value} × ${weight} = ${earned} ${earned === 1 ? "point" : "points"}`;
         points += earned;
         selected += 1;
       } else {
