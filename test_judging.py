@@ -285,15 +285,24 @@ class EventTest(unittest.TestCase):
         self.assertEqual(post(self.admin, path, page, generation).location, "/admin")
         self.assertEqual([r["Judge"] for r in csv_rows(self.admin.get("/admin/scorecards.csv"))], ["New judge"])
 
-    def test_rubric_explains_points_on_both_judge_pages(self):
+    def test_rubric_is_on_scorecards_only_and_explains_the_scale_and_weights(self):
         judge = self.login(self.invite("Rubric reader"))
         self.submit(judge, 12, [0, 3, 0, 0, 0, 0])
         sheet = judge.get("/score/12").get_data(as_text=True)
-        for page in (sheet, self.app.test_client().get("/").get_data(as_text=True)):
-            self.assertIn("3 × 4 = 12 of 20 points", page)
-            self.assertIn("maximum of 70 points", page)
-            for criterion in RUBRIC:
-                self.assertIn(f"Weight {criterion.weight} · {5 * criterion.weight} pts max", page)
+        guest = self.app.test_client()
+        for route in ("/", "/admin/login"):
+            page = guest.get(route).get_data(as_text=True)
+            self.assertNotIn("Scoring rubric", page)
+            self.assertNotIn("Technical approach", page)
+            self.assertNotIn('aria-label="Rating scale"', page)
+        for score, label in enumerate(("No evidence", "Minimal evidence", "Limited evidence",
+                                       "Adequate evidence", "Strong evidence", "Fully meets the criterion")):
+            self.assertIn(f"<strong>{score}</strong> {label}", sheet)
+        self.assertIn("3 × 4 = 12 of 20 points", sheet)
+        self.assertIn("70 points in total", sheet)
+        for criterion in RUBRIC:
+            self.assertIn(f"{criterion.label} <strong>×{criterion.weight}</strong>", sheet)
+            self.assertIn(f"Weight {criterion.weight} · {5 * criterion.weight} pts max", sheet)
         self.assertIn("data-points>3 × 4 = 12 of 20 points", sheet)
         self.assertIn("data-points>0 × 3 = 0 of 15 points", sheet)
 

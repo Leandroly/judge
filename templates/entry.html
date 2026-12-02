@@ -1,5 +1,4 @@
 {% extends "base.html" %}
-{% from "_rubric.html" import instructions, weight_label %}
 {% block title %}{{ 'Organizer sign-in' if organizer else 'Judge sign-in' }}{% endblock %}
 {% block content %}
 <div class="entry-grid">
@@ -30,16 +29,4 @@
     </form>
   </section>
 </div>
-<section class="rubric-section" aria-labelledby="rubric-heading">
-  <div class="section-heading"><h2 id="rubric-heading">Scoring rubric</h2><span>0–5 per criterion</span></div>
-  {{ instructions(rubric, maximum) }}
-  <div class="rubric-grid">
-    {% for item in rubric %}
-    <article class="rubric-item">
-      <div class="rubric-top"><h3>{{ item.label }}</h3>{{ weight_label(item) }}</div>
-      <p>{{ item.description }}</p>
-    </article>
-    {% endfor %}
-  </div>
-</section>
 {% endblock %}
