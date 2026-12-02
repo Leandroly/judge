@@ -60,21 +60,22 @@ python -m venv .venv
 
 ## 现场使用
 
-1. 在 `/admin` 登录。为每位评委输入姓名，点 **Create judge code**。复制页面当次显示的个人码，并把同一个首页网址和对应个人码私下发给该评委。
+1. 在 `/admin` 登录。为每位评委输入姓名，点 **Create judge code**。在 **Judging panel** 的姓名下方可随时查看并复制 **Login code**，把它和同一个首页网址发给对应评委。旧版本只存了验证码的哈希，升级时会为已有评委生成一个可在后台查看的登录码；之前发出的旧码也能进入同一账户，沿用已有评分。
 2. 首次登录默认打开 **NestWatch**。在 **Presentation order** 中可以随时选择任意一组。六项各选一个 0–5 的整数，点 **Save and continue** 保存。系统按演示顺序打开下一支未评队伍，到列表末尾会从头查找。换设备用同一码登录会从最靠前的未评队伍继续。
 3. 回到已评队伍，点 **Save changes** 可更新原来的评分。切组前请先保存需要保留的修改。全部 18 组评完后会显示个人完成清单，仍可重新打开任一组改分。
 4. 后台点 **Refresh results** 查看最新排名，点击评委姓名查看该评委的逐项分数。**Download rankings CSV** 导出组排名、已评人数和平均分；**Download scorecards CSV** 导出评委、组号、队名、六项原始分、加权总分和 UTC 保存时间。
-5. 若评委丢失个人码，打开该评委后台详情查看 Judge ID，例如 3。在已激活的项目环境中运行以下命令，新码沿用原来的全部评分。
+5. 如需作废某位评委原有的登录码，打开该评委后台详情查看 Judge ID，例如 3。在已激活的项目环境中运行以下命令，后台会显示新码，已有评分会保留。
 
    ```bash
    python -m flask --app app replace-code 3
    ```
 
 6. 测试结束后，在 `/admin` 的 **Judging panel** 下方点 **Reset all scores → Confirm reset**，即可清空所有评委的评分。评委姓名、个人码和管理员密码会保留。只有点击确认才会清空，操作无法在后台撤销。
+7. 如需重新组建评审团，点 **Remove all judges → Confirm removal of all judges**。确认后会删除所有评委及其评分，旧登录码和已登录会话失效。管理员仍能登录，队伍名单和评分标准可继续使用。
 
 ## 分数与排名
 
-六项权重按页面顺序为 1、4、3、1、2、3。Value proposition 评的是 proof of concept 是否展示了对目标用户的价值。每项的完整英文问题显示在首页评分标准和每张评分表上。
+六项权重按页面顺序为 1、4、3、1、2、3。每项选择 0–5 的原始分，系统乘以权重后计入总分。例如 Technical approach 的每 1 分计入总分 4 分，选择 3 时得 12 分，该项最高 20 分。首页和评分表都标明各项满分；评分时每项会显示所选分数的换算。Value proposition 评的是 proof of concept 是否展示了对目标用户的价值。
 
 ```text
 单张总分 = 1 × Problem statement + 4 × Technical approach

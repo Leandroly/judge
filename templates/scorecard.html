@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_rubric.html" import instructions, weight_label %}
 {% block title %}{{ team.name }} · Scorecard{% endblock %}
 {% block content %}
 <div class="workspace">
@@ -31,21 +32,24 @@
       <input type="hidden" name="score_round" value="{{ score_round }}">
       <input type="hidden" name="revision" value="{{ saved.revision if saved else 0 }}">
       <div class="section-heading"><h2>Judging sheet</h2><span>{{ 'Editing a saved sheet' if saved else 'Select one score per row' }}</span></div>
+      {{ instructions(rubric, maximum) }}
       {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
       {% for item in rubric %}
       <fieldset class="criterion" data-weight="{{ item.weight }}">
         <legend class="sr-only">{{ item.label }}, weight {{ item.weight }}</legend>
         <div class="criterion-inner"><div>
-          <div class="criterion-title"><h3>{{ item.label }}</h3><span class="weight" aria-label="Weight {{ item.weight }}">×{{ item.weight }}</span></div>
+          <div class="criterion-title"><h3>{{ item.label }}</h3>{{ weight_label(item) }}</div>
           <p id="desc-{{ item.key }}">{{ item.description }}</p>
         </div>
-        <div class="choices">
+        <div><div class="choices">
           {% for score in range(6) %}
             <label class="choice">
               <input type="radio" name="{{ item.key }}" value="{{ score }}" aria-describedby="desc-{{ item.key }}" {% if values[item.key] == score %}checked{% endif %} required>
               <span>{{ score }}</span>
             </label>
           {% endfor %}
+        </div>
+        <p class="criterion-points" data-points>{% if values[item.key] is defined %}{{ values[item.key] }} × {{ item.weight }} = {{ values[item.key] * item.weight }} of {{ 5 * item.weight }} points{% endif %}</p>
         </div></div>
       </fieldset>
       {% endfor %}

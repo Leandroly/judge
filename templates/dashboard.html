@@ -25,12 +25,17 @@
       <p>Create one personal code per judge. Send each judge their code with the same <a href="{{ url_for('index') }}">judging link</a>.</p>
       <form method="post" action="{{ url_for('add_judge') }}">
         <input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="invitation" value="{{ new_request_id() }}">
+        <input type="hidden" name="panel_generation" value="{{ generation }}">
         <label for="name">Judge name</label><input id="name" type="text" name="name" maxlength="80" required>
         <button type="submit" class="button primary full">Create judge code</button>
       </form>
     </section>
     <section class="panel-list"><div class="section-heading"><h2>Judging panel</h2><span>{{ judges|length }}</span></div>
-      {% if judges %}<ul>{% for judge in judges %}<li><a href="{{ url_for('judge_detail', judge_id=judge.id) }}">{{ judge.name }}</a><span>{{ judge.saved }} / {{ teams|length }}</span></li>{% endfor %}</ul>
+      {% if judges %}<ul>{% for judge in judges %}<li>
+        <div><a href="{{ url_for('judge_detail', judge_id=judge.id) }}">{{ judge.name }}</a>
+          <div class="judge-code">Login code <code>{{ judge.login_code }}</code></div>
+        </div><span>{{ judge.saved }} / {{ teams|length }}</span>
+      </li>{% endfor %}</ul>
       {% else %}<p>Judges will appear here when you create their codes.</p>{% endif %}
     </section>
     <details class="reset-scores">
@@ -42,6 +47,17 @@
         <button class="button" type="submit">Confirm reset</button>
       </form>
     </details>
+    {% if judges %}
+    <details class="reset-scores">
+      <summary class="button secondary">Remove all judges</summary>
+      <form method="post" action="{{ url_for('clear_judges') }}">
+        <p>Permanently remove every judge, invalidate their login codes, and delete all their scores? The team list and organizer account stay available.</p>
+        <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+        <input type="hidden" name="panel_generation" value="{{ generation }}">
+        <button class="button" type="submit">Confirm removal of all judges</button>
+      </form>
+    </details>
+    {% endif %}
   </aside>
 </div>
 {% endblock %}

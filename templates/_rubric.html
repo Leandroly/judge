@@ -1,0 +1,11 @@
+{% macro instructions(rubric, maximum) %}
+  {% set example = rubric|selectattr('key', 'equalto', 'approach')|first %}
+  <div class="rubric-guide">
+    <p>Choose a rating from <strong>0 to 5</strong> for each criterion. Use 0 when the team provides no evidence and 5 when the evidence fully meets the criterion.</p>
+    <p>The weight tells you how many points each rating point earns. For example, a rating of <strong>3</strong> for {{ example.label }} earns <strong>3 × {{ example.weight }} = {{ 3 * example.weight }} of {{ 5 * example.weight }} points</strong>. The six weighted scores add up to a maximum of {{ maximum }} points.</p>
+  </div>
+{% endmacro %}
+
+{% macro weight_label(item) -%}
+  <span class="weight">Weight {{ item.weight }} · {{ 5 * item.weight }} pts max</span>
+{%- endmacro %}

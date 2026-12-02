@@ -8,7 +8,7 @@ import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from app import create_app
+from app import code_hash, create_app
 from event import RUBRIC
 
 
@@ -42,7 +42,8 @@ class EventTest(unittest.TestCase):
 
     def invite(self, name):
         page = self.admin.get("/admin")
-        data = {"name": name, "invitation": field(page, "invitation")}
+        data = {"name": name, "invitation": field(page, "invitation"),
+                "panel_generation": field(page, "panel_generation")}
         self.assertEqual(post(self.admin, "/admin/judges", page, data).status_code, 303)
         invited = self.admin.get("/admin")
         return re.search(r"<code>([A-F0-9-]+)</code>", invited.get_data(as_text=True))[1]
@@ -214,6 +215,87 @@ class EventTest(unittest.TestCase):
         self.assertEqual(len(detail), 2)
         self.assertIn(detail[0]["Weighted total out of 70"], ("14", "28"))
         self.assertEqual(detail[1]["Weighted total out of 70"], "42")
+
+    def test_panel_codes_are_persistent_and_private_and_legacy_codes_still_work(self):
+        original = self.invite("Original panelist")
+        judge = self.login(original)
+        self.submit(judge, 12, [3] * 6)
+        self.assertIn(original.encode(), self.admin.get("/admin").data)
+        # Recreate the data and hash-only schema left by the previous release.
+        db = sqlite3.connect(self.config["DATABASE"])
+        try:
+            with db:
+                db.execute("DROP TABLE panel_codes")
+                db.execute("UPDATE judges SET code_hash=? WHERE id=1", (code_hash(original),))
+                db.execute("DELETE FROM settings WHERE name='panel_generation'")
+        finally:
+            db.close()
+        restored = create_app(self.config)
+        page = self.admin.get("/admin")
+        displayed = re.search(r'Login code <code>([A-F0-9-]+)</code>', page.get_data(as_text=True))[1]
+        for code in (original, displayed):
+            client = self.login(code, restored)
+            self.assertEqual(client.get("/score").location, "/score/14")
+            self.assertNotIn(displayed.encode(), client.get("/score/12").data)
+            self.assertEqual(client.get("/admin").location, "/admin/login")
+        create_app(self.config)
+        self.assertIn(displayed.encode(), self.admin.get("/admin").data)
+        for route in ("/admin/ranking.csv", "/admin/scorecards.csv"):
+            self.assertNotIn(displayed.encode(), self.admin.get(route).data)
+        replaced = self.app.test_cli_runner().invoke(args=["replace-code", "1"])
+        self.assertEqual(replaced.exit_code, 0)
+        new_code = re.search(r"([0-9A-F]{4}(?:-[0-9A-F]{4}){3})", replaced.output)[1]
+        self.assertIn(new_code.encode(), self.admin.get("/admin").data)
+        self.assertEqual(self.login(new_code).get("/score").location, "/score/14")
+        guest = self.app.test_client()
+        for code in (original, displayed):
+            self.assertEqual(post(guest, "/", guest.get("/"), {"code": code}).status_code, 401)
+
+    def test_remove_panel_invalidates_codes_sessions_and_stale_admin_forms(self):
+        first_code, second_code = self.invite("One"), self.invite("Two")
+        first, second = self.login(first_code), self.login(second_code)
+        self.submit(first, 12, [4] * 6)
+        self.submit(second, 18, [2] * 6)
+        # A signed pre-upgrade session contains only a judge ID and still must be revoked.
+        with first.session_transaction() as cookie:
+            del cookie["panel_generation"]
+        score_page = first.get("/score/12")
+        path = "/admin/clear-judges"
+        page = self.admin.get("/admin")
+        generation = {"panel_generation": field(page, "panel_generation")}
+        self.assertEqual(self.admin.get(path).status_code, 405)
+        self.assertEqual(self.admin.post(path, data=generation).status_code, 400)
+        self.assertEqual(post(first, path, score_page, generation).location, "/admin/login")
+        self.assertEqual(len(csv_rows(self.admin.get("/admin/scorecards.csv"))), 2)
+        self.assertEqual(post(self.admin, path, page, generation).location, "/admin")
+        self.assertIn(b"0 registered judges", self.admin.get("/admin").data)
+        self.assertEqual(csv_rows(self.admin.get("/admin/scorecards.csv")), [])
+        ranks = csv_rows(self.admin.get("/admin/ranking.csv"))
+        self.assertEqual(len(ranks), 18)
+        self.assertTrue(all(r["Judges registered"] == "0" and not r["Rank"] for r in ranks))
+        guest = self.app.test_client()
+        for code in (first_code, second_code):
+            self.assertEqual(post(guest, "/", guest.get("/"), {"code": code}).status_code, 401)
+        post(self.admin, "/admin/judges", page, {**generation, "name": "Stale", "invitation": field(page, "invitation")})
+        self.assertIn(b"0 registered judges", self.admin.get("/admin").data)
+        fresh = self.login(self.invite("New judge"))
+        self.submit(fresh, 12, [5] * 6)
+        self.assertEqual(first.get("/score/12").location, "/")
+        self.assertEqual(second.get("/score", follow_redirects=True).request.path, "/")
+        self.assertEqual(post(self.admin, path, page, generation).location, "/admin")
+        self.assertEqual([r["Judge"] for r in csv_rows(self.admin.get("/admin/scorecards.csv"))], ["New judge"])
+
+    def test_rubric_explains_points_on_both_judge_pages(self):
+        judge = self.login(self.invite("Rubric reader"))
+        self.submit(judge, 12, [0, 3, 0, 0, 0, 0])
+        sheet = judge.get("/score/12").get_data(as_text=True)
+        for page in (sheet, self.app.test_client().get("/").get_data(as_text=True)):
+            self.assertIn("3 × 4 = 12 of 20 points", page)
+            self.assertIn("maximum of 70 points", page)
+            for criterion in RUBRIC:
+                self.assertIn(f"Weight {criterion.weight} · {5 * criterion.weight} pts max", page)
+        self.assertIn("data-points>3 × 4 = 12 of 20 points", sheet)
+        self.assertIn("data-points>0 × 3 = 0 of 15 points", sheet)
 
 
 if __name__ == "__main__":

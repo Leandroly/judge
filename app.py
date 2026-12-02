@@ -1,5 +1,6 @@
 import csv
 import hashlib
+import hmac
 import io
 import os
 import secrets
@@ -42,6 +43,10 @@ def initialize(filename):
                 id INTEGER PRIMARY KEY, name TEXT NOT NULL, code_hash TEXT NOT NULL UNIQUE,
                 invitation_request TEXT NOT NULL UNIQUE
             );
+            CREATE TABLE IF NOT EXISTS panel_codes (
+                judge_id INTEGER PRIMARY KEY REFERENCES judges(id) ON DELETE CASCADE,
+                code_hash TEXT NOT NULL UNIQUE
+            );
             CREATE TABLE IF NOT EXISTS scorecards (
                 judge_id INTEGER NOT NULL REFERENCES judges(id), team_number INTEGER NOT NULL,
                 {SCORE_COLUMNS}, revision INTEGER NOT NULL DEFAULT 1,
@@ -52,7 +57,15 @@ def initialize(filename):
         with db:
             db.execute("INSERT OR IGNORE INTO settings VALUES ('session_key', ?)", (secrets.token_hex(32),))
             db.execute("INSERT OR IGNORE INTO settings VALUES ('score_round', '0')")
-            return db.execute("SELECT value FROM settings WHERE name='session_key'").fetchone()[0]
+            db.execute("INSERT OR IGNORE INTO settings VALUES ('panel_generation', '0')")
+            key = db.execute("SELECT value FROM settings WHERE name='session_key'").fetchone()[0]
+            # Earlier versions stored only a hash. Give those judges a shareable code
+            # for the same account, while allowing their previously issued code at sign-in.
+            missing = db.execute("SELECT id, code_hash FROM judges WHERE id NOT IN "
+                                 "(SELECT judge_id FROM panel_codes)").fetchall()
+            for judge in missing:
+                index_panel_code(db, key, judge["id"], judge["code_hash"])
+            return key
     finally:
         db.close()
 
@@ -79,9 +92,19 @@ def code_hash(code):
     return hashlib.sha256(normalized.encode()).hexdigest()
 
 
-def new_judge_code():
-    raw = secrets.token_hex(8).upper()
+def panel_code(key, judge_seed):
+    # Legacy accounts use their original code hash as the seed. Newly issued or
+    # rotated codes use a random seed, so the dashboard can reproduce the code.
+    message = b"judging/panel-code/v1\0" + bytes.fromhex(judge_seed)
+    raw = hmac.digest(key.encode(), message, "sha256")[:8].hex().upper()
     return "-".join(raw[i:i+4] for i in range(0, len(raw), 4))
+
+
+def index_panel_code(db, key, judge_id, judge_seed):
+    code = panel_code(key, judge_seed)
+    db.execute("INSERT INTO panel_codes(judge_id, code_hash) VALUES (?, ?) "
+               "ON CONFLICT(judge_id) DO UPDATE SET code_hash=excluded.code_hash", (judge_id, code_hash(code)))
+    return code
 
 
 def sign_in(**identity):
@@ -93,9 +116,15 @@ def sign_in(**identity):
 def judge_only(view):
     @wraps(view)
     def wrapped(*args, **kwargs):
-        g.judge = database().execute("SELECT id, name FROM judges WHERE id=?",
-                                     (session.get("judge_id"),)).fetchone()
+        db = database()
+        # Keep authorization and the score read/write in the same panel and round.
+        db.execute("BEGIN IMMEDIATE" if request.method == "POST" else "BEGIN")
+        g.judge = db.execute("SELECT id, name FROM judges WHERE id=? AND "
+                             "(SELECT value FROM settings WHERE name='panel_generation')=?",
+                             (session.get("judge_id"), session.get("panel_generation", "0"))).fetchone()
         if g.judge is None:
+            if "judge_id" in session:
+                session.clear()
             return redirect(url_for("index"))
         return view(*args, **kwargs)
     return wrapped
@@ -131,7 +160,7 @@ def ranking_snapshot():
     db.execute("BEGIN")
     try:
         judges = db.execute("""
-            SELECT j.id, j.name, COUNT(s.team_number) AS saved
+            SELECT j.id, j.name, j.code_hash, COUNT(s.team_number) AS saved
             FROM judges j LEFT JOIN scorecards s ON s.judge_id=j.id
             GROUP BY j.id ORDER BY j.name COLLATE NOCASE, j.id
         """).fetchall()
@@ -235,13 +264,15 @@ def create_app(config=None):
     @click.argument("judge_id", type=int)
     def replace_code(judge_id):
         """Issue a replacement code for an existing judge, keeping saved scores."""
-        code = new_judge_code()
+        seed = secrets.token_hex(32)
         db = database()
         with db:
+            db.execute("BEGIN IMMEDIATE")
             judge = db.execute("SELECT name FROM judges WHERE id=?", (judge_id,)).fetchone()
             if judge is None:
                 raise click.ClickException("Judge ID not found.")
-            db.execute("UPDATE judges SET code_hash=? WHERE id=?", (code_hash(code), judge_id))
+            db.execute("UPDATE judges SET code_hash=? WHERE id=?", (seed, judge_id))
+            code = index_panel_code(db, app.secret_key, judge_id, seed)
         click.echo(f"{judge['name']} · {code}")
 
     @app.route("/", methods=["GET", "POST"])
@@ -249,11 +280,17 @@ def create_app(config=None):
         if session.get("judge_id"):
             return redirect(url_for("resume"))
         if request.method == "POST":
-            judge = database().execute("SELECT id FROM judges WHERE code_hash=?",
-                                       (code_hash(request.form.get("code", "")),)).fetchone()
+            digest = code_hash(request.form.get("code", ""))
+            judge = database().execute("""
+                SELECT id, (SELECT value FROM settings WHERE name='panel_generation') AS generation
+                FROM judges WHERE id IN (
+                    SELECT judge_id FROM panel_codes WHERE code_hash=?
+                    UNION ALL SELECT id FROM judges WHERE code_hash=?
+                )
+            """, (digest, digest)).fetchone()
             if judge is None:
                 return render_template("entry.html", error="That code was not recognized. Check the code from your organizer."), 401
-            sign_in(judge_id=judge["id"])
+            sign_in(judge_id=judge["id"], panel_generation=judge["generation"])
             return redirect(url_for("resume"), code=303)
         return render_template("entry.html")
 
@@ -274,8 +311,6 @@ def create_app(config=None):
         if team is None:
             abort(404)
         db = database()
-        # Read the round and sheet together. A submission and a reset cannot interleave.
-        db.execute("BEGIN IMMEDIATE" if request.method == "POST" else "BEGIN")
         score_round = setting("score_round")
         sheets = sheets_for(g.judge["id"])
         saved = sheets.get(number)
@@ -340,9 +375,12 @@ def create_app(config=None):
     @organizer_only
     def dashboard():
         score_round = setting("score_round")
+        generation = setting("panel_generation")
         judges, ranking = ranking_snapshot()
         submitted = sum(row["count"] for row in ranking)
-        return render_template("dashboard.html", judges=judges, ranking=ranking, submitted=submitted,
+        panel = [dict(id=j["id"], name=j["name"], saved=j["saved"],
+                      login_code=panel_code(app.secret_key, j["code_hash"])) for j in judges]
+        return render_template("dashboard.html", judges=panel, ranking=ranking, submitted=submitted, generation=generation,
                                final=bool(judges) and submitted == len(teams) * len(judges), score_round=score_round)
 
     @app.post("/admin/reset-scores")
@@ -360,6 +398,22 @@ def create_app(config=None):
         flash(f"Reset complete. Cleared {removed} saved scorecard{'s' if removed != 1 else ''}.")
         return redirect(url_for("dashboard"), code=303)
 
+    @app.post("/admin/clear-judges")
+    @organizer_only
+    def clear_judges():
+        db = database()
+        with db:
+            updated = db.execute("UPDATE settings SET value=CAST(value AS INTEGER)+1 "
+                                 "WHERE name='panel_generation' AND value=?", (request.form.get("panel_generation"),))
+            if updated.rowcount != 1:
+                flash("The panel has changed. Review the current judges before clearing it again.")
+                return redirect(url_for("dashboard"), code=303)
+            db.execute("UPDATE settings SET value=CAST(value AS INTEGER)+1 WHERE name='score_round'")
+            db.execute("DELETE FROM scorecards")
+            removed = db.execute("DELETE FROM judges").rowcount
+        flash(f"Removed {removed} judge{'s' if removed != 1 else ''} and cleared their scorecards.")
+        return redirect(url_for("dashboard"), code=303)
+
     @app.post("/admin/judges")
     @organizer_only
     def add_judge():
@@ -367,11 +421,17 @@ def create_app(config=None):
         invitation = request.form.get("invitation", "")
         if not (1 <= len(name) <= 80 and 1 <= len(invitation) <= 64):
             abort(400, "Enter a judge name of up to 80 characters and try again.")
-        code = new_judge_code()
+        seed = secrets.token_hex(32)
         db = database()
         with db:
+            db.execute("BEGIN IMMEDIATE")
+            if request.form.get("panel_generation", "0") != setting("panel_generation"):
+                flash("The panel was cleared. Open a fresh form to add this judge.")
+                return redirect(url_for("dashboard"), code=303)
             cursor = db.execute("INSERT INTO judges(name,code_hash,invitation_request) VALUES(?,?,?) "
-                                "ON CONFLICT(invitation_request) DO NOTHING", (name, code_hash(code), invitation))
+                                "ON CONFLICT(invitation_request) DO NOTHING", (name, seed, invitation))
+            if cursor.rowcount:
+                code = index_panel_code(db, app.secret_key, cursor.lastrowid, seed)
         if cursor.rowcount:
             flash({"name": name, "code": code}, "invitation")
         return redirect(url_for("dashboard"), code=303)

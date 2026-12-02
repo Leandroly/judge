@@ -27,7 +27,7 @@
     {% for kind, message in get_flashed_messages(with_categories=true) %}
       {% if kind == 'invitation' %}
         <div class="notice invite" role="status"><strong>Personal code for {{ message.name }}</strong>
-          <code>{{ message.code }}</code><span>Copy this code now and share it privately with this judge.</span></div>
+          <code>{{ message.code }}</code><span>You can find this code again in the judging panel.</span></div>
       {% else %}<div role="status" class="notice">{{ message }}</div>{% endif %}
     {% endfor %}
     {% block content %}{% endblock %}

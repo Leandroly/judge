@@ -8,9 +8,15 @@ if (scoreForm) {
     let selected = 0;
     for (const criterion of criteria) {
       const choice = criterion.querySelector("input:checked");
+      const weight = Number(criterion.dataset.weight);
+      const breakdown = criterion.querySelector("[data-points]");
       if (choice) {
-        points += Number(choice.value) * Number(criterion.dataset.weight);
+        const earned = Number(choice.value) * weight;
+        breakdown.textContent = `${choice.value} × ${weight} = ${earned} of ${5 * weight} points`;
+        points += earned;
         selected += 1;
+      } else {
+        breakdown.textContent = "";
       }
     }
     total.textContent = selected ? points : "—";
