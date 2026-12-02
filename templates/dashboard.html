@@ -34,6 +34,14 @@
       {% if judges %}<ul>{% for judge in judges %}<li>
         <div><a href="{{ url_for('judge_detail', judge_id=judge.id) }}">{{ judge.name }}</a>
           <div class="judge-code">Login code <code>{{ judge.login_code }}</code></div>
+          <details class="reset-scores remove-judge">
+            <summary aria-label="Remove {{ judge.name }} (judge #{{ judge.id }})">Remove judge</summary>
+            <form method="post" action="{{ url_for('remove_judge', judge_id=judge.id) }}">
+              <p>Remove <strong>{{ judge.name }} (judge #{{ judge.id }})</strong>? Their login code will stop working and their scores will be permanently deleted.</p>
+              <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+              <button class="button" type="submit">Confirm removal</button>
+            </form>
+          </details>
         </div><span>{{ judge.saved }} / {{ teams|length }}</span>
       </li>{% endfor %}</ul>
       {% else %}<p>Judges will appear here when you create their codes.</p>{% endif %}

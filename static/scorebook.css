@@ -148,6 +148,9 @@ small { color: var(--muted); font-size: .81rem; white-space: nowrap; font-weight
 .reset-scores summary { cursor: pointer; color: #843a2b; }
 .reset-scores form { margin-top: .65rem; border: 1px solid #dfb9ae; border-radius: .5rem; background: #fff6f2; padding: 1rem; }
 .reset-scores form button { margin-top: .8rem; background: #873c2c; color: white; border: 0; }
+.remove-judge { margin-top: .4rem; }
+.remove-judge summary { width: fit-content; font-size: .9rem; }
+.remove-judge form p { padding-top: 0; }
 @media (max-width: 62rem) {
   .head-inner, .wrap { width: min(100% - 3rem, 77rem); }
   .workspace { grid-template-columns: 13.5rem minmax(0, 1fr); }

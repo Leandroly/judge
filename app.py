@@ -43,6 +43,9 @@ def initialize(filename):
                 id INTEGER PRIMARY KEY, name TEXT NOT NULL, code_hash TEXT NOT NULL UNIQUE,
                 invitation_request TEXT NOT NULL UNIQUE
             );
+            CREATE TABLE IF NOT EXISTS judge_registrations (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, invitation_request TEXT NOT NULL UNIQUE
+            );
             CREATE TABLE IF NOT EXISTS panel_codes (
                 judge_id INTEGER PRIMARY KEY REFERENCES judges(id) ON DELETE CASCADE,
                 code_hash TEXT NOT NULL UNIQUE
@@ -55,6 +58,10 @@ def initialize(filename):
             );
         """)
         with db:
+            # Keep existing IDs on upgrade. Each ID and invitation belongs to one
+            # registration, even after its judge is removed and a request is replayed.
+            db.execute("INSERT OR IGNORE INTO judge_registrations(id, invitation_request) "
+                       "SELECT id, invitation_request FROM judges")
             db.execute("INSERT OR IGNORE INTO settings VALUES ('session_key', ?)", (secrets.token_hex(32),))
             db.execute("INSERT OR IGNORE INTO settings VALUES ('score_round', '0')")
             db.execute("INSERT OR IGNORE INTO settings VALUES ('panel_generation', '0')")
@@ -411,6 +418,7 @@ def create_app(config=None):
             db.execute("UPDATE settings SET value=CAST(value AS INTEGER)+1 WHERE name='score_round'")
             db.execute("DELETE FROM scorecards")
             removed = db.execute("DELETE FROM judges").rowcount
+            db.execute("DELETE FROM judge_registrations")
         flash(f"Removed {removed} judge{'s' if removed != 1 else ''} and cleared their scorecards.")
         return redirect(url_for("dashboard"), code=303)
 
@@ -428,12 +436,30 @@ def create_app(config=None):
             if request.form.get("panel_generation", "0") != setting("panel_generation"):
                 flash("The panel was cleared. Open a fresh form to add this judge.")
                 return redirect(url_for("dashboard"), code=303)
-            cursor = db.execute("INSERT INTO judges(name,code_hash,invitation_request) VALUES(?,?,?) "
-                                "ON CONFLICT(invitation_request) DO NOTHING", (name, seed, invitation))
-            if cursor.rowcount:
-                code = index_panel_code(db, app.secret_key, cursor.lastrowid, seed)
-        if cursor.rowcount:
+            registration = db.execute("INSERT INTO judge_registrations(invitation_request) VALUES(?) "
+                                      "ON CONFLICT(invitation_request) DO NOTHING", (invitation,))
+            if registration.rowcount:
+                judge_id = registration.lastrowid
+                db.execute("INSERT INTO judges(id,name,code_hash,invitation_request) VALUES(?,?,?,?)",
+                           (judge_id, name, seed, invitation))
+                code = index_panel_code(db, app.secret_key, judge_id, seed)
+        if registration.rowcount:
             flash({"name": name, "code": code}, "invitation")
+        return redirect(url_for("dashboard"), code=303)
+
+    @app.post("/admin/judges/<int:judge_id>/remove")
+    @organizer_only
+    def remove_judge(judge_id):
+        db = database()
+        with db:
+            db.execute("BEGIN IMMEDIATE")
+            judge = db.execute("SELECT name FROM judges WHERE id=?", (judge_id,)).fetchone()
+            if judge is None:
+                flash("This judge is no longer on the panel.")
+                return redirect(url_for("dashboard"), code=303)
+            db.execute("DELETE FROM scorecards WHERE judge_id=?", (judge_id,))
+            db.execute("DELETE FROM judges WHERE id=?", (judge_id,))
+        flash(f"Removed {judge['name']} (judge #{judge_id}) and their scores.")
         return redirect(url_for("dashboard"), code=303)
 
     @app.get("/admin/judges/<int:judge_id>")

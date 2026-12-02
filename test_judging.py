@@ -285,6 +285,81 @@ class EventTest(unittest.TestCase):
         self.assertEqual(post(self.admin, path, page, generation).location, "/admin")
         self.assertEqual([r["Judge"] for r in csv_rows(self.admin.get("/admin/scorecards.csv"))], ["New judge"])
 
+    def test_remove_one_judge_preserves_other_scores_and_revokes_only_the_target(self):
+        keep_code = self.invite("Sam")
+        original_form = self.admin.get("/admin")
+        invitation = {"name": "Sam", "invitation": field(original_form, "invitation"),
+                      "panel_generation": field(original_form, "panel_generation")}
+        post(self.admin, "/admin/judges", original_form, invitation)
+        removed_code = re.search(r"<code>([A-F0-9-]+)</code>", self.admin.get("/admin").get_data(as_text=True))[1]
+        keep, removed = self.login(keep_code), self.login(removed_code)
+        self.submit(keep, 12, [5] * 6)
+        self.submit(removed, 12, [1] * 6)
+        self.submit(removed, 18, [3] * 6)
+        old_sheet = removed.get("/score/12")
+        page = self.admin.get("/admin")
+        path = "/admin/judges/2/remove"
+        self.assertIn(f'action="{path}"'.encode(), page.data)
+        self.assertIn(b"Sam (judge #2)", page.data)
+        self.assertEqual(self.admin.get(path).status_code, 405)
+        self.assertEqual(self.admin.post(path).status_code, 400)
+        guest = self.app.test_client()
+        self.assertEqual(post(guest, path, guest.get("/"), {}).location, "/admin/login")
+        self.assertEqual(post(removed, path, old_sheet, {}).location, "/admin/login")
+        self.assertEqual(len(csv_rows(self.admin.get("/admin/scorecards.csv"))), 3)
+
+        self.assertEqual(post(self.admin, path, page, {}).location, "/admin")
+        self.assertEqual(self.admin.get("/admin/judges/2").status_code, 404)
+        dashboard = self.admin.get("/admin")
+        self.assertIn(keep_code.encode(), dashboard.data)
+        self.assertNotIn(removed_code.encode(), dashboard.data)
+        self.assertIn(b"1 of 18 scorecards saved across 1 registered judge", dashboard.data)
+        ranks = {row["Team"]: row for row in csv_rows(self.admin.get("/admin/ranking.csv"))}
+        self.assertEqual(ranks["NestWatch"]["Mean out of 70"], "70.000000")
+        self.assertEqual(ranks["VenueFlow"]["Rank"], "")
+        self.assertEqual(self.login(keep_code).get("/score").location, "/score/14")
+        self.assertEqual(post(guest, "/", guest.get("/"), {"code": removed_code}).status_code, 401)
+
+        # Replaying the invitation, or the removal after issuing a fresh invitation,
+        # must not recreate the account or transfer its old session to the new judge.
+        post(self.admin, "/admin/judges", original_form, invitation)
+        self.assertIn(b"1 registered judge.", self.admin.get("/admin").data)
+        replacement = self.login(self.invite("Sam"))
+        with replacement.session_transaction() as cookie:
+            replacement_id = cookie["judge_id"]
+        self.assertGreater(replacement_id, 2)
+        self.submit(replacement, 18, [4] * 6)
+        self.assertEqual(post(self.admin, path, page, {}).location, "/admin")
+        old_data = {"score_round": field(old_sheet, "score_round"), "revision": "0",
+                    **{item.key: "2" for item in RUBRIC}}
+        self.assertEqual(post(removed, "/score/14", old_sheet, old_data).location, "/")
+        self.assertEqual(self.submit(keep, 14, [4] * 6).status_code, 303)
+        rows = csv_rows(self.admin.get("/admin/scorecards.csv"))
+        self.assertEqual([(r["Judge ID"], r["Team #"]) for r in rows],
+                         [("1", "12"), ("1", "14"), (str(replacement_id), "18")])
+
+    def test_existing_panel_migrates_and_last_judge_can_be_removed(self):
+        code = self.invite("Original")
+        original = self.login(code)
+        self.submit(original, 12, [5] * 6)
+        db = sqlite3.connect(self.config["DATABASE"])
+        try:
+            with db:
+                db.execute("DROP TABLE judge_registrations")
+        finally:
+            db.close()
+        upgraded = create_app(self.config)
+        self.assertEqual(self.login(code, upgraded).get("/score").location, "/score/14")
+        page = self.admin.get("/admin")
+        self.assertEqual(post(self.admin, "/admin/judges/1/remove", page, {}).status_code, 303)
+        self.assertIn(b"0 registered judges", self.admin.get("/admin").data)
+        self.assertEqual(csv_rows(self.admin.get("/admin/scorecards.csv")), [])
+        create_app(self.config)
+        new_judge = self.login(self.invite("Next panelist"))
+        self.assertEqual(original.get("/score").location, "/")
+        self.assertEqual(self.submit(new_judge, 12, [3] * 6).status_code, 303)
+        self.assertEqual(csv_rows(self.admin.get("/admin/scorecards.csv"))[0]["Judge ID"], "2")
+
     def test_rubric_is_on_scorecards_only_and_explains_the_scale_and_weights(self):
         judge = self.login(self.invite("Rubric reader"))
         self.submit(judge, 12, [0, 3, 0, 0, 0, 0])

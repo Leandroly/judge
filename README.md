@@ -72,6 +72,7 @@ python -m venv .venv
 
 6. 测试结束后，在 `/admin` 的 **Judging panel** 下方点 **Reset all scores → Confirm reset**，即可清空所有评委的评分。评委姓名、个人码和管理员密码会保留。只有点击确认才会清空，操作无法在后台撤销。
 7. 如需重新组建评审团，点 **Remove all judges → Confirm removal of all judges**。确认后会删除所有评委及其评分，旧登录码和已登录会话失效。管理员仍能登录，队伍名单和评分标准可继续使用。
+8. 如需移除单个评委，在 **Judging panel** 找到该评委，点姓名下方的 **Remove judge**，核对姓名和编号后点 **Confirm removal**。该评委的登录码和已登录会话随即失效，排名会用其余评委的分数重新计算。
 
 ## 分数与排名
 
