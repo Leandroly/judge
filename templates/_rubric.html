@@ -1,7 +1,5 @@
 {% macro instructions(rubric, maximum) %}
-  {% set example = rubric|selectattr('key', 'equalto', 'approach')|first %}
-  <p class="rubric-guide">Rate each item from <strong>0</strong> (no evidence) to <strong>5</strong> (fully meets the criterion).
-    A 3 in {{ example.label }} (weight {{ example.weight }}) adds <strong>{{ 3 * example.weight }} points</strong> to the {{ maximum }}-point total.</p>
+  <p class="rubric-guide">Rate each item from <strong>0</strong> to <strong>5</strong>. Each criterion has its own weight, as shown below.</p>
 {% endmacro %}
 
 {% macro weight_label(item) -%}

@@ -370,9 +370,8 @@ class EventTest(unittest.TestCase):
             self.assertNotIn("Scoring rubric", page)
             self.assertNotIn("Technical approach", page)
             self.assertNotIn('class="rubric-guide"', page)
-        self.assertIn("<strong>0</strong> (no evidence)", sheet)
-        self.assertIn("<strong>5</strong> (fully meets the criterion)", sheet)
-        self.assertIn("Technical approach (weight 4) adds <strong>12 points</strong> to the 70-point total", sheet)
+        self.assertIn("Rate each item from <strong>0</strong> to <strong>5</strong>.", sheet)
+        self.assertIn("Each criterion has its own weight, as shown below.", sheet)
         for criterion in RUBRIC:
             self.assertIn(f'<h3>{criterion.label}</h3><span class="weight">Weight {criterion.weight}</span>', sheet)
         self.assertNotIn("pts max", sheet)

@@ -27,6 +27,20 @@
     <div class="metadata"><span>Presentation {{ '%02d'|format(team.order) }} / {{ teams|length }}</span><span>Team {{ team.number }}</span></div>
     <h1>{{ team.name }}</h1>
     <p class="members">{{ team.members|join(' · ') }}</p>
+    <section class="team-context" aria-label="Team project information">
+      <div class="team-materials">
+        <h2>Project materials</h2>
+        {% if team.drive_url %}
+          <a href="{{ team.drive_url }}" target="_blank" rel="noopener noreferrer">Open Google Drive <span aria-hidden="true">↗</span><span class="sr-only"> (opens in a new tab)</span></a>
+        {% else %}
+          <span class="materials-pending">Google Drive link coming soon</span>
+        {% endif %}
+      </div>
+      <div class="judge-notes">
+        <h2>Notes for judges from TAs</h2>
+        <p>{{ team.judge_notes or "A short project synopsis and the team's deliverables will be added here." }}</p>
+      </div>
+    </section>
     <form method="post" class="score-form" data-score-form>
       <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
       <input type="hidden" name="score_round" value="{{ score_round }}">

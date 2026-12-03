@@ -2,6 +2,7 @@ import csv
 import re
 from dataclasses import dataclass
 from pathlib import Path
+from urllib.parse import urlsplit
 
 
 @dataclass(frozen=True)
@@ -29,6 +30,8 @@ class Team:
     number: int
     name: str
     members: tuple[str, ...]
+    drive_url: str = ""
+    judge_notes: str = ""
 
 
 def load_teams(directory: Path) -> tuple[Team, ...]:
@@ -55,12 +58,18 @@ def load_teams(directory: Path) -> tuple[Team, ...]:
 
     with (directory / "presentation_order.csv").open(encoding="utf-8-sig", newline="") as stream:
         teams = tuple(Team(order, int(row["team_number"]), row["team_name"].strip(),
-                           tuple(rosters[int(row["team_number"])]))
+                           tuple(rosters[int(row["team_number"])]),
+                           row.get("drive_url", "").strip(), row.get("judge_notes", "").strip())
                       for order, row in enumerate(csv.DictReader(stream), 1))
     numbers = {team.number for team in teams}
     if (not teams or len(numbers) != len(teams) or numbers != set(rosters)
             or any(not team.members or not team.name for team in teams)):
         raise ValueError("Check team numbers, names, and members in both event CSV files.")
+    for team in teams:
+        if team.drive_url:
+            link = urlsplit(team.drive_url)
+            if link.scheme != "https" or not link.netloc:
+                raise ValueError(f"Team {team.number}: drive_url must be a complete HTTPS URL.")
     return teams
 
 

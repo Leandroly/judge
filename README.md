@@ -74,6 +74,21 @@ python -m venv .venv
 7. 如需重新组建评审团，点 **Remove all judges → Confirm removal of all judges**。确认后会删除所有评委及其评分，旧登录码和已登录会话失效。管理员仍能登录，队伍名单和评分标准可继续使用。
 8. 如需移除单个评委，在 **Judging panel** 找到该评委，点姓名下方的 **Remove judge**，核对姓名和编号后点 **Confirm removal**。该评委的登录码和已登录会话随即失效，排名会用其余评委的分数重新计算。
 
+## 每组资料与评委说明
+
+每组评分页在队名和成员名单下方显示 **Project materials** 和 **Notes for judges from TAs**。在 `data/presentation_order.csv` 中按组号找到对应行，维护这两列：
+
+- `drive_url`：18 组的 Google Drive 文件夹链接均已填写，页面显示 **Open Google Drive**，点击在新标签页打开资料。后续可替换为新的完整 HTTPS 链接；如果留空，页面显示 **Google Drive link coming soon**。
+- `judge_notes`：18 组均已填入给评委的英文项目介绍和 deliverables，可分别更新。支持分段换行。
+
+例如，NestWatch 对应的一行可以改为以下形式；链接中的 `YOUR_FOLDER_ID` 换成实际文件夹 ID：
+
+```csv
+12,NestWatch,https://drive.google.com/drive/folders/YOUR_FOLDER_ID,"A short project synopsis. Deliverables: prototype, test results, and final report."
+```
+
+CSV 内容含逗号或换行时，用双引号包住整个单元格；内容中的双引号写成两个双引号。保持原有组号、队名和行顺序。保存后重启本地 Flask 服务，或在 PythonAnywhere 点击 **Reload**，即可加载更新。
+
 ## 分数与排名
 
 每项选择 0–5 分，旁边的 **Weight** 表示该项权重。例如 Technical approach 的权重为 4，选择 3 分就计入 12 分。Value proposition 评的是 proof of concept 是否展示了对目标用户的价值。
@@ -90,7 +105,7 @@ python -m venv .venv
 ## 数据与验证
 
 - `data/groups.csv` 是提供的成员名单，来源为 `attendance 915 - Sheet1.csv`。系统按组号关联成员。
-- `data/presentation_order.csv` 保存队名及演示顺序，从第 1 行数据往下依次展示。场次和预计开始时间未纳入网页。
+- `data/presentation_order.csv` 保存队名、演示顺序、Google Drive 链接和给评委的项目说明，从第 1 行数据往下依次展示。场次和预计开始时间未纳入网页。
 - 运行数据保存在 `instance/judging.sqlite3`，含评委身份、分数和后台设置。重新发布代码时保留该文件。发布包仅包含项目源码与赛事名单。
 - 在 PythonAnywhere 的 Bash 中，后续进入项目环境可执行 `workon senior-judging` 和 `cd ~/Judging`。
 
